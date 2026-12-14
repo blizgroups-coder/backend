@@ -12,6 +12,8 @@
   "license": "ISC",
   "dependencies": {
     "@apple/app-store-server-library": "^3.1.0",
+    "@aws-sdk/client-s3": "^3.1190.0",
+    "@aws-sdk/s3-request-presigner": "^3.1190.0",
     "@supabase/supabase-js": "^2.104.0",
     "axios": "^1.15.2",
     "body-parser": "^2.2.2",

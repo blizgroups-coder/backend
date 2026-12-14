@@ -5,6 +5,8 @@ const { createClient } = require("@supabase/supabase-js");
 const Stripe = require("stripe");
 const crypto = require("crypto");
 const { google } = require("googleapis");
+const { createPaymentMoney } = require("./paymentMoney");
+const { createDjDownloads, DJ_PAYMENT_TYPE } = require("./djDownloads");
 const {
   AppStoreServerAPIClient,
   Environment: AppleEnvironment,
@@ -1482,6 +1484,28 @@ async function finalizeStripeAdvertisement(paymentIntent) {
   };
 }
 
+/* DJ downloads (djDownloads.js). paymentMoney is used ONLY for DJ sales here,
+   to save Stripe's exact fee and net for royalties. */
+const djPaymentMoney = createPaymentMoney({
+  supabase,
+  stripe,
+  getGooglePublisher: () => null,
+  googlePackageName: GOOGLE_PLAY_PACKAGE_NAME,
+  smallestUnitToAmount: (amount, currency) =>
+    smallestUnitToAmount(amount, currency),
+});
+
+const djDownloads = createDjDownloads({
+  supabase,
+  stripe,
+  authenticate: (req) => authenticateSupabaseRequest(req),
+  smallestUnitToAmount: (amount, currency) =>
+    smallestUnitToAmount(amount, currency),
+  amountToSmallestUnit: (amount, currency) =>
+    amountToSmallestUnit(amount, currency),
+  paymentMoney: djPaymentMoney,
+});
+
 async function finalizeStripePayment(paymentIntent) {
   const paymentType = String(
     paymentIntent.metadata?.payment_type ||
@@ -1500,6 +1524,10 @@ async function finalizeStripePayment(paymentIntent) {
 
   if (paymentType === PAYMENT_TYPES.ADVERTISEMENT) {
     return finalizeStripeAdvertisement(paymentIntent);
+  }
+
+  if (paymentType === DJ_PAYMENT_TYPE) {
+    return djDownloads.finalizeStripeDjPurchase(paymentIntent);
   }
 
   throw new Error(
@@ -1722,6 +1750,22 @@ app.post(
           received: true,
           ...result,
         });
+      }
+
+      // DJ downloads only: a full refund or a dispute takes the download away.
+      if (event.type === "charge.refunded") {
+        const charge = event.data.object;
+        if (charge.refunded && charge.payment_intent) {
+          const dj = await djDownloads.markDjRefunded(charge.payment_intent);
+          return res.json({ received: true, ...dj });
+        }
+        return res.json({ received: true });
+      }
+
+      if (event.type === "charge.dispute.created") {
+        const dispute = event.data.object;
+        const dj = await djDownloads.markDjRefunded(dispute.payment_intent);
+        return res.json({ received: true, ...dj });
       }
 
       if (
@@ -2035,6 +2079,9 @@ return res.status(200).json({
 );
 
 app.use(bodyParser.json());
+
+/* 🎛️ DJ downloads: POST /dj/checkout and POST /dj/download */
+djDownloads.install(app);
 
 app.post(
   "/google-play-rtdn",
